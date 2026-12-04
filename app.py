@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import json
 import random
+import threading
 import time
 
+import av
 import cv2
 import pandas as pd
 import streamlit as st
+from streamlit_webrtc import WebRtcMode, webrtc_streamer
 
 from src import ui
 from src.clasificador import (ClasificadorMLP, ClasificadorReglas, DisparadorComandos,
@@ -186,8 +189,8 @@ with st.sidebar:
                              help="Tiempo mínimo entre una señal y la siguiente.")
 
     with st.expander("📷 Cámara y video"):
-        indice_cam = st.number_input("Número de cámara", 0, 5, 0,
-                                     help="0 es la cámara del portátil. Prueba 1 si tienes una cámara externa.")
+        st.caption("La cámara es la de tu navegador. Para cambiarla usa el botón «SELECT DEVICE» "
+                   "debajo del video y acepta el permiso de cámara que pide el navegador.")
         espejo = st.checkbox("Imagen en espejo", True,
                              help="Tu derecha se ve a la derecha, como en un espejo. Debe quedar igual que en la captura.")
         ver_esqueleto = st.checkbox("Dibujar el esqueleto", True,
@@ -410,6 +413,55 @@ pintar_panel()
 ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
 ph_probs.markdown(ui.barras_probabilidad(None), unsafe_allow_html=True)
 
+def servidores_ice():
+    """STUN público por defecto. Si la conexión se queda cargando, se pueden poner servidores TURN
+    en los Secrets de Streamlit Cloud como:  ice_servers = [{urls = "...", username = "...", credential = "..."}]"""
+    try:
+        extra = st.secrets.get("ice_servers")
+        if extra:
+            return {"iceServers": [dict(s) for s in extra]}
+    except Exception:  # noqa: BLE001  (no hay secrets.toml)
+        pass
+    return {"iceServers": [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}]}
+
+
+class ProcesadorBuddy:
+    """Recibe cada cuadro de la cámara del navegador, corre YOLO + clasificador y devuelve el marco compuesto.
+    Corre en otro hilo: los comandos disparados se dejan en una cola que el hilo principal lee."""
+
+    def __init__(self, yolo, clf, disparador, mar):
+        self.yolo, self.clf, self.disparador, self.mar = yolo, clf, disparador, mar
+        self.espejo, self.ver_esqueleto = True, True
+        self.lock = threading.Lock()
+        self.eventos: list[tuple[int, str | None]] = []
+        self.estado = {"clase": None, "progreso": 0.0, "probs": None, "t_disparo": 0.0, "fps": 0.0}
+        self._n, self._t_fps = 0, time.time()
+
+    def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
+        img = frame.to_ndarray(format="bgr24")
+        if self.espejo:
+            img = cv2.flip(img, 1)
+        persona = detectar_persona_principal(self.yolo, img)
+        probs = self.clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
+        clase, _conf, progreso, disparo = self.disparador.actualizar(probs)
+        if persona is not None and self.ver_esqueleto:
+            dibujar_esqueleto(img, persona)
+        compuesto = cv2.resize(self.mar.componer(img), (960, 660), interpolation=cv2.INTER_AREA)
+
+        self._n += 1
+        ahora = time.time()
+        with self.lock:
+            if disparo is not None:
+                lado = lado_senalado(persona.kxy, persona.kconf) if persona is not None else None
+                self.eventos.append((disparo, lado))
+                self.estado["t_disparo"] = ahora
+            self.estado.update(clase=None if probs is None else clase, progreso=progreso, probs=probs)
+            if ahora - self._t_fps >= 1.0:
+                self.estado["fps"] = self._n / (ahora - self._t_fps)
+                self._n, self._t_fps = 0, ahora
+        return av.VideoFrame.from_ndarray(compuesto, format="bgr24")
+
+
 if not encendida:
     mostrar_imagen(ph_cam, marco_apagado(), channels="BGR")
     ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
@@ -425,58 +477,53 @@ else:
             clf = clasificador_mlp()
         except Exception as e:  # noqa: BLE001  (p. ej. TensorFlow no instalado)
             st.warning(f"No se pudo cargar la red neuronal ({e}). Se usan las reglas.")
-    disparador = DisparadorComandos(prob_min=prob_min, sostener=sostener, enfriamiento=enfriamiento)
     mar = marco()
 
-    cap = cv2.VideoCapture(int(indice_cam))
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    if not cap.isOpened():
-        ph_cam.error(f"📷 No se pudo abrir la cámara {indice_cam}. Cierra Teams, Zoom o Meet, o prueba otro número de cámara "
-                     "en la barra lateral (📷 Cámara y video).")
-    else:
-        try:
-            n, t_fps, t_disparo = 0, time.time(), 0.0
-            while True:
-                ok, frame = cap.read()
-                if not ok:
-                    ph_cam.error("📷 La cámara dejó de enviar imágenes.")
-                    break
-                if espejo:
-                    frame = cv2.flip(frame, 1)
+    def fabrica():
+        disp = DisparadorComandos(prob_min=prob_min, sostener=sostener, enfriamiento=enfriamiento)
+        return ProcesadorBuddy(yolo, clf, disp, mar)
 
-                persona = detectar_persona_principal(yolo, frame)
-                probs = clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
-                clase, conf, progreso, disparo = disparador.actualizar(probs)
+    with ph_cam.container():
+        ctx = webrtc_streamer(
+            key="buddypose-camara",
+            mode=WebRtcMode.SENDRECV,
+            rtc_configuration=servidores_ice(),
+            media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720}}, "audio": False},
+            video_processor_factory=fabrica,
+            async_processing=True,
+            desired_playing_state=True,
+        )
+    ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
 
-                if disparo is not None:
-                    if es_reto:
-                        calificar_reto(ss.reto, disparo)
-                        msg = ss.reto["msg"]
-                    else:
-                        lado = lado_senalado(persona.kxy, persona.kconf) if persona is not None else None
-                        msg = aplicar_senal(CLAVES[disparo], ss.panel, lado)
-                    ss.historial.insert(0, (time.strftime("%H:%M:%S"), disparo, msg))
-                    del ss.historial[20:]
-                    t_disparo = time.time()
-                    pintar_panel()
-                    ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
+    vp = ctx.video_processor
+    if vp is not None:
+        # Los ajustes de la barra lateral se aplican en caliente al procesador que ya está corriendo.
+        vp.clf, vp.espejo, vp.ver_esqueleto = clf, espejo, ver_esqueleto
+        vp.disparador.prob_min, vp.disparador.sostener, vp.disparador.enfriamiento = prob_min, sostener, enfriamiento
 
-                if persona is not None and ver_esqueleto:
-                    dibujar_esqueleto(frame, persona)
-                compuesto = cv2.resize(mar.componer(frame), (1120, 770), interpolation=cv2.INTER_AREA)
-                mostrar_imagen(ph_cam, compuesto, channels="BGR", output_format="JPEG")
+    n = 0
+    while ctx.state.playing and vp is not None:
+        with vp.lock:
+            eventos, vp.eventos = vp.eventos, []
+            est = dict(vp.estado)
+        for disparo, lado in eventos:
+            if es_reto:
+                calificar_reto(ss.reto, disparo)
+                msg = ss.reto["msg"]
+            else:
+                msg = aplicar_senal(CLAVES[disparo], ss.panel, lado)
+            ss.historial.insert(0, (time.strftime("%H:%M:%S"), disparo, msg))
+            del ss.historial[20:]
+        if eventos:
+            pintar_panel()
+            ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
 
-                clase_tarjeta = None if probs is None else clase
-                ph_cmd.markdown(ui.tarjeta_comando(clase_tarjeta, progreso, time.time() - t_disparo < 0.7),
-                                unsafe_allow_html=True)
-                n += 1
-                if n % 3 == 0:
-                    ph_probs.markdown(ui.barras_probabilidad(probs), unsafe_allow_html=True)
-                if time.time() - t_fps >= 1.0:
-                    fps = n / (time.time() - t_fps)
-                    n, t_fps = 0, time.time()
-                    ph_datos.markdown(ui.datos_vivo(fps, clf.nombre, "Reto" if es_reto else "Práctica libre"),
-                                      unsafe_allow_html=True)
-        finally:
-            cap.release()
+        ph_cmd.markdown(ui.tarjeta_comando(est["clase"], est["progreso"], time.time() - est["t_disparo"] < 0.7),
+                        unsafe_allow_html=True)
+        if n % 3 == 0:
+            ph_probs.markdown(ui.barras_probabilidad(est["probs"]), unsafe_allow_html=True)
+        if n % 10 == 0:
+            ph_datos.markdown(ui.datos_vivo(est["fps"], vp.clf.nombre, "Reto" if es_reto else "Práctica libre"),
+                              unsafe_allow_html=True)
+        n += 1
+        time.sleep(0.1)
