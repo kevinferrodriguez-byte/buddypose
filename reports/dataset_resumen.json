@@ -1,0 +1,32 @@
+{
+  "muestras": 10920,
+  "personas": [
+    "angie",
+    "invitado",
+    "kevin"
+  ],
+  "sesiones": 7,
+  "tomas": 91,
+  "condiciones": [
+    "habitacion_fondo_blanco",
+    "noche_blusa_cafe",
+    "noche_camiseta_negro",
+    "noche_sala_blusa_verde",
+    "noche_sala_camiseta_blanca",
+    "sala_luz_blanca"
+  ],
+  "por_clase": {
+    "neutral": 1560,
+    "ok": 1560,
+    "auxilio": 1560,
+    "sin_aire": 1560,
+    "poco_aire": 1560,
+    "frio": 1560,
+    "direccion": 1560
+  },
+  "por_persona": {
+    "angie": 5040,
+    "kevin": 5040,
+    "invitado": 840
+  }
+}
