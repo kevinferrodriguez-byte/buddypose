@@ -8,11 +8,17 @@ import random
 import threading
 import time
 
-import av
 import cv2
+import numpy as np
 import pandas as pd
 import streamlit as st
-from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
+
+try:  # video del navegador (opcional): si la librería falla, la app sigue con las otras fuentes
+    import av
+    from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
+    HAY_WEBRTC = True
+except Exception:  # noqa: BLE001
+    VideoProcessorBase, HAY_WEBRTC = object, False
 
 from src import ui
 from src.clasificador import (ClasificadorMLP, ClasificadorReglas, DisparadorComandos,
@@ -22,6 +28,8 @@ from src.config import (CLASES, CLAVES, DATA_RAW, ENFRIAMIENTO, MODELO_POSE, NOM
 from src.features import UMBRALES, lado_senalado
 from src.marco import Marco, marco_apagado
 from src.pose import cargar_modelo, detectar_persona_principal, dibujar_esqueleto
+
+EN_NUBE = str(RAIZ).startswith("/mount/src")   # Streamlit Community Cloud monta el repo en /mount/src
 
 st.set_page_config(page_title="BuddyPose | Señales de buceo", page_icon="🤿", layout="wide",
                    initial_sidebar_state="expanded")
@@ -64,11 +72,12 @@ def tabla(df, **kw):
 
 @st.cache_resource(show_spinner="Cargando YOLO Pose...")
 def modelo_pose(nombre: str):
-    try:  # pocos hilos: el servidor gratis de Streamlit limita (throttle) las apps que gastan mucha CPU
-        import torch
-        torch.set_num_threads(2)
-    except Exception:  # noqa: BLE001
-        pass
+    if EN_NUBE:  # pocos hilos: el servidor gratis de Streamlit limita (throttle) las apps que gastan mucha CPU
+        try:
+            import torch
+            torch.set_num_threads(2)
+        except Exception:  # noqa: BLE001
+            pass
     return cargar_modelo(nombre)
 
 
@@ -194,8 +203,14 @@ with st.sidebar:
                              help="Tiempo mínimo entre una señal y la siguiente.")
 
     with st.expander("📷 Cámara y video"):
-        st.caption("La cámara es la de tu navegador. Para cambiarla usa el botón «Elegir cámara» "
-                   "debajo del video y acepta el permiso de cámara que pide el navegador.")
+        fuentes = ["💻 Cámara del computador (OpenCV)", "🌐 Video del navegador (WebRTC)", "📸 Foto del navegador"]
+        fuente = st.radio("Fuente de la cámara", fuentes, index=2 if EN_NUBE else 0,
+                          help="En tu computador usa OpenCV: es lo más fluido. En la página publicada el servidor no "
+                               "tiene cámara: usa la foto (liviana) o el video del navegador (experimental).")
+        indice_cam = 0
+        if fuente == fuentes[0]:
+            indice_cam = st.number_input("Número de cámara", 0, 5, 0,
+                                         help="0 es la cámara del portátil. Prueba 1 si tienes una cámara externa.")
         espejo = st.checkbox("Imagen en espejo", True,
                              help="Tu derecha se ve a la derecha, como en un espejo. Debe quedar igual que en la captura.")
         ver_esqueleto = st.checkbox("Dibujar el esqueleto", True,
@@ -478,22 +493,120 @@ class ProcesadorBuddy(VideoProcessorBase):
         return av.VideoFrame.from_ndarray(compuesto, format="bgr24")
 
 
-if not encendida:
-    mostrar_imagen(ph_cam, marco_apagado(), channels="BGR")
-    ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
-else:
+def registrar_disparo(disparo: int, lado: str | None):
+    """Ejecuta una señal confirmada (práctica o reto) y la anota en la bitácora."""
+    if es_reto:
+        calificar_reto(ss.reto, disparo)
+        msg = ss.reto["msg"]
+    else:
+        msg = aplicar_senal(CLAVES[disparo], ss.panel, lado)
+    ss.historial.insert(0, (time.strftime("%H:%M:%S"), disparo, msg))
+    del ss.historial[20:]
+
+
+def bucle_opencv(yolo, clf, mar):
+    """Cámara conectada al computador donde corre la app (la versión original, la más fluida)."""
+    disparador = DisparadorComandos(prob_min=prob_min, sostener=sostener, enfriamiento=enfriamiento)
+    cap = cv2.VideoCapture(int(indice_cam))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    if not cap.isOpened():
+        msg = ("📷 Esta página corre en un servidor sin cámara. En «📷 Cámara y video» de la barra lateral elige "
+               "«📸 Foto del navegador»." if EN_NUBE else
+               f"📷 No se pudo abrir la cámara {indice_cam}. Cierra Teams, Zoom o Meet, o prueba otro número de cámara "
+               "en la barra lateral (📷 Cámara y video).")
+        ph_cam.error(msg)
+        return
     try:
-        yolo = modelo_pose(nombre_pose)
-    except Exception as e:  # noqa: BLE001
-        st.error(f"No se pudo cargar {nombre_pose}: {e}")
-        st.stop()
-    clf = ClasificadorReglas()
-    if motor == opciones_motor[0]:
-        try:
-            clf = clasificador_mlp()
-        except Exception as e:  # noqa: BLE001  (p. ej. TensorFlow no instalado)
-            st.warning(f"No se pudo cargar la red neuronal ({e}). Se usan las reglas.")
-    mar = marco()
+        n, t_fps, t_disparo = 0, time.time(), 0.0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                ph_cam.error("📷 La cámara dejó de enviar imágenes.")
+                break
+            if espejo:
+                frame = cv2.flip(frame, 1)
+
+            persona = detectar_persona_principal(yolo, frame)
+            probs = clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
+            clase, conf, progreso, disparo = disparador.actualizar(probs)
+
+            if disparo is not None:
+                lado = lado_senalado(persona.kxy, persona.kconf) if persona is not None else None
+                registrar_disparo(disparo, lado)
+                t_disparo = time.time()
+                pintar_panel()
+                ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
+
+            if persona is not None and ver_esqueleto:
+                dibujar_esqueleto(frame, persona)
+            compuesto = cv2.resize(mar.componer(frame), (1120, 770), interpolation=cv2.INTER_AREA)
+            mostrar_imagen(ph_cam, compuesto, channels="BGR", output_format="JPEG")
+
+            clase_tarjeta = None if probs is None else clase
+            ph_cmd.markdown(ui.tarjeta_comando(clase_tarjeta, progreso, time.time() - t_disparo < 0.7),
+                            unsafe_allow_html=True)
+            n += 1
+            if n % 3 == 0:
+                ph_probs.markdown(ui.barras_probabilidad(probs), unsafe_allow_html=True)
+            if time.time() - t_fps >= 1.0:
+                fps = n / (time.time() - t_fps)
+                n, t_fps = 0, time.time()
+                ph_datos.markdown(ui.datos_vivo(fps, clf.nombre, "Reto" if es_reto else "Práctica libre"),
+                                  unsafe_allow_html=True)
+    finally:
+        cap.release()
+
+
+def modo_foto(yolo, clf, mar):
+    """Foto tomada con la cámara del navegador: liviana, sirve en la página publicada."""
+    with ph_cam.container():
+        st.markdown(ui.consejo("Párate a 2 m, haz la señal y toma la foto. La red reconoce la señal de esa imagen "
+                               "y la ejecuta en el panel. Para otra señal, toma una foto nueva.", "📸"),
+                    unsafe_allow_html=True)
+        foto = st.camera_input("Toma la foto con la señal", label_visibility="collapsed", key="foto_senal")
+        ph_resultado = st.empty()
+    if foto is None:
+        ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
+        return
+    datos = foto.getvalue()
+    frame = cv2.imdecode(np.frombuffer(datos, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        ph_resultado.error("No se pudo leer la foto. Toma otra.")
+        return
+    if espejo:
+        frame = cv2.flip(frame, 1)
+    persona = detectar_persona_principal(yolo, frame)
+    probs = clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
+    clase = int(np.argmax(probs)) if probs is not None and float(np.max(probs)) >= prob_min else 0
+
+    firma = hash(datos)
+    nueva = ss.get("ultima_foto") != firma
+    if nueva:  # cada foto se ejecuta una sola vez, aunque la página se recargue
+        ss.ultima_foto = firma
+        if clase != 0:
+            lado = lado_senalado(persona.kxy, persona.kconf) if persona is not None else None
+            registrar_disparo(clase, lado)
+            pintar_panel()
+            ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
+
+    if persona is not None and ver_esqueleto:
+        dibujar_esqueleto(frame, persona)
+    mostrar_imagen(ph_resultado, cv2.resize(mar.componer(frame), (800, 550), interpolation=cv2.INTER_AREA),
+                   channels="BGR")
+    if persona is None:
+        st.toast("No se ve a ninguna persona en la foto. Aléjate a unos 2 m y que se vean tus brazos.", icon="🤿")
+    ph_cmd.markdown(ui.tarjeta_comando(None if probs is None else clase, 1.0, nueva and clase != 0),
+                    unsafe_allow_html=True)
+    ph_probs.markdown(ui.barras_probabilidad(probs), unsafe_allow_html=True)
+
+
+def modo_webrtc(yolo, clf, mar):
+    """Video en vivo desde el navegador (experimental en el servidor gratis de Streamlit)."""
+    if not HAY_WEBRTC:
+        ph_cam.warning("La librería streamlit-webrtc no está instalada o no carga con esta versión de Streamlit. "
+                       "Elige otra fuente de cámara en la barra lateral.")
+        return
 
     def fabrica():
         disp = DisparadorComandos(prob_min=prob_min, sostener=sostener, enfriamiento=enfriamiento)
@@ -531,17 +644,10 @@ else:
             eventos, vp.eventos = vp.eventos, []
             est = dict(vp.estado)
         for disparo, lado in eventos:
-            if es_reto:
-                calificar_reto(ss.reto, disparo)
-                msg = ss.reto["msg"]
-            else:
-                msg = aplicar_senal(CLAVES[disparo], ss.panel, lado)
-            ss.historial.insert(0, (time.strftime("%H:%M:%S"), disparo, msg))
-            del ss.historial[20:]
+            registrar_disparo(disparo, lado)
         if eventos:
             pintar_panel()
             ph_hist.markdown(ui.lista_historial(ss.historial), unsafe_allow_html=True)
-
         ph_cmd.markdown(ui.tarjeta_comando(est["clase"], est["progreso"], time.time() - est["t_disparo"] < 0.7),
                         unsafe_allow_html=True)
         if n % 3 == 0:
@@ -551,3 +657,28 @@ else:
                               unsafe_allow_html=True)
         n += 1
         time.sleep(0.1)
+
+
+if not encendida:
+    mostrar_imagen(ph_cam, marco_apagado(), channels="BGR")
+    ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
+else:
+    try:
+        yolo = modelo_pose(nombre_pose)
+    except Exception as e:  # noqa: BLE001
+        st.error(f"No se pudo cargar {nombre_pose}: {e}")
+        st.stop()
+    clf = ClasificadorReglas()
+    if motor == opciones_motor[0]:
+        try:
+            clf = clasificador_mlp()
+        except Exception as e:  # noqa: BLE001  (p. ej. TensorFlow no instalado)
+            st.warning(f"No se pudo cargar la red neuronal ({e}). Se usan las reglas.")
+    mar = marco()
+
+    if fuente == fuentes[0]:
+        bucle_opencv(yolo, clf, mar)
+    elif fuente == fuentes[1]:
+        modo_webrtc(yolo, clf, mar)
+    else:
+        modo_foto(yolo, clf, mar)
