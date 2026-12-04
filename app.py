@@ -12,7 +12,7 @@ import av
 import cv2
 import pandas as pd
 import streamlit as st
-from streamlit_webrtc import WebRtcMode, webrtc_streamer
+from streamlit_webrtc import VideoProcessorBase, WebRtcMode, webrtc_streamer
 
 from src import ui
 from src.clasificador import (ClasificadorMLP, ClasificadorReglas, DisparadorComandos,
@@ -189,7 +189,7 @@ with st.sidebar:
                              help="Tiempo mínimo entre una señal y la siguiente.")
 
     with st.expander("📷 Cámara y video"):
-        st.caption("La cámara es la de tu navegador. Para cambiarla usa el botón «SELECT DEVICE» "
+        st.caption("La cámara es la de tu navegador. Para cambiarla usa el botón «Elegir cámara» "
                    "debajo del video y acepta el permiso de cámara que pide el navegador.")
         espejo = st.checkbox("Imagen en espejo", True,
                              help="Tu derecha se ve a la derecha, como en un espejo. Debe quedar igual que en la captura.")
@@ -425,7 +425,7 @@ def servidores_ice():
     return {"iceServers": [{"urls": ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]}]}
 
 
-class ProcesadorBuddy:
+class ProcesadorBuddy(VideoProcessorBase):
     """Recibe cada cuadro de la cámara del navegador, corre YOLO + clasificador y devuelve el marco compuesto.
     Corre en otro hilo: los comandos disparados se dejan en una cola que el hilo principal lee."""
 
@@ -483,16 +483,23 @@ else:
         disp = DisparadorComandos(prob_min=prob_min, sostener=sostener, enfriamiento=enfriamiento)
         return ProcesadorBuddy(yolo, clf, disp, mar)
 
+    ice = servidores_ice()
+    hay_turn = any(str(srv.get("urls", "")).startswith("turn") for srv in ice["iceServers"])
+    opciones_webrtc = dict(
+        key="buddypose-camara",
+        mode=WebRtcMode.SENDRECV,
+        media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720}}, "audio": False},
+        video_processor_factory=fabrica,
+        async_processing=True,
+        translations={"start": "▶️ Iniciar video", "stop": "⏹️ Detener", "select_device": "Elegir cámara"},
+    )
     with ph_cam.container():
-        ctx = webrtc_streamer(
-            key="buddypose-camara",
-            mode=WebRtcMode.SENDRECV,
-            rtc_configuration=servidores_ice(),
-            media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720}}, "audio": False},
-            video_processor_factory=fabrica,
-            async_processing=True,
-            desired_playing_state=True,
-        )
+        try:  # versiones nuevas: el TURN se usa tanto en el navegador como en el servidor
+            ctx = webrtc_streamer(frontend_rtc_configuration=ice, server_rtc_configuration=ice, **opciones_webrtc)
+        except TypeError:  # versiones viejas de streamlit-webrtc
+            ctx = webrtc_streamer(rtc_configuration=ice, **opciones_webrtc)
+        st.caption("🌐 Conexión de video: " + ("servidor TURN configurado" if hay_turn else
+                   "solo STUN (si el video no carga, configura TURN en los Secrets)"))
     ph_cmd.markdown(ui.tarjeta_comando(0, 0, False), unsafe_allow_html=True)
 
     vp = ctx.video_processor
