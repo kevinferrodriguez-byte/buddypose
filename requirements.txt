@@ -1,4 +1,7 @@
 # Python 3.11 o 3.12 recomendado (compatibilidad de TensorFlow)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
 ultralytics>=8.4.0        # incluye YOLO26 (yolo26n-pose.pt)
 opencv-python>=4.8
 streamlit>=1.40
