@@ -31,16 +31,16 @@ buddypose/
 ├── 02_entrenamiento_y_evaluacion.ipynb PASO 2: EDA, partición sin fuga, reglas, árbol, RF, XGBoost, MLP, métricas
 ├── app.py                             PASO 3: app de Streamlit en tiempo real (práctica libre y modo reto)
 ├── src/
-│   ├── config.py                      señales, comandos, rutas y parámetros (cambiar aquí)
-│   ├── features.py                    43 variables geométricas + reglas heurísticas (compartido por todo)
+│   ├── config.py                      señales, comandos, rutas y parámetros
+│   ├── features.py                    43 variables geométricas + reglas heurísticas 
 │   ├── pose.py                        YOLO Pose: persona principal y dibujo del esqueleto
 │   ├── clasificador.py                MLP / reglas + lógica temporal de disparo
 │   └── ui.py                          estilos, pictogramas y componentes visuales
 ├── tools/generar_datos_sinteticos.py  datos falsos SOLO para probar que todo corre
-├── data/raw/                          CSV del dataset propio (uno por corrida de captura)
+├── data/raw/                          CSV del dataset propio
 ├── data/thumbs/                       miniaturas de cada muestra
 ├── models/                            mlp_pose.keras, escalador.json, etiquetas.json
-└── reports/                           métricas y figuras (las lee la app)
+└── reports/                           métricas y figuras
 ```
 
 ## Instalación (una sola vez)
