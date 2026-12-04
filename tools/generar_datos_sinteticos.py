@@ -1,13 +1,3 @@
-"""
-Genera keypoints SINTÉTICOS con el mismo formato del CSV de captura.
-
-Sirve SOLO para probar que el notebook y la app corren de principio a fin antes de
-tener el dataset real. NO lo usen como dataset del proyecto (el enunciado exige
-datos propios capturados por el grupo).
-
-Uso:
-    python tools/generar_datos_sinteticos.py            -> data/sintetico/sintetico.csv
-"""
 from __future__ import annotations
 
 import sys

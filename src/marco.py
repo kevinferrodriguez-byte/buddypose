@@ -2,7 +2,7 @@
 Marco marino de la cámara: cielo, lancha de buceo, superficie, peces, buzos,
 corales y arena alrededor del video en vivo.
 
-El PNG tiene una "ventana" transparente de 896 x 504 px (16:9) donde se pega
+El PNG tiene una ventana transparente de 896 x 504 px (16:9) donde se pega
 la imagen de la cámara en cada cuadro.
 """
 from __future__ import annotations

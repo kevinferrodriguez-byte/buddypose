@@ -1,5 +1,5 @@
 """
-Envoltura mínima sobre YOLO Pose (Ultralytics) + dibujo del esqueleto con la paleta del proyecto.
+Envoltura mínima sobre YOLO Pose + dibujo del esqueleto con la paleta del proyecto.
 """
 from __future__ import annotations
 

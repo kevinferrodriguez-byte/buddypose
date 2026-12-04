@@ -1,10 +1,3 @@
-"""
-Configuración central del proyecto BuddyPose (señales de buceo con YOLO Pose).
-
-Todo lo que comparten la captura, el entrenamiento y la app vive aquí:
-clases/comandos, nombres de keypoints, rutas y parámetros por defecto.
-Si cambian una clase, cámbienla SOLO aquí.
-"""
 from pathlib import Path
 
 # ----------------------------------------------------------------------------
@@ -17,7 +10,7 @@ MODELS = RAIZ / "models"                  # MLP entrenada + escalador + etiqueta
 REPORTS = RAIZ / "reports"                # métricas y figuras para la app y la presentación
 
 # ----------------------------------------------------------------------------
-# Modelo de pose (el mismo que usó el profesor en clase)
+# Modelo de pose 
 # ----------------------------------------------------------------------------
 MODELO_POSE = "yolo26n-pose.pt"           # alternativa si falla: "yolo11n-pose.pt"
 CONF_PERSONA = 0.5                        # confianza mínima de la caja de la persona

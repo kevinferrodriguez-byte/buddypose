@@ -1,8 +1,5 @@
 """
 PASO 3 · BuddyPose: app de Streamlit para practicar señales de buceo en tiempo real.
-
-Ejecutar desde la carpeta del proyecto (con el entorno .venv activado):
-    python -m streamlit run app.py
 """
 from __future__ import annotations
 
@@ -400,7 +397,7 @@ with tab_data:
 
 
 # ----------------------------------------------------------------------------
-# Bucle en vivo (va al final para que las otras pestañas ya estén dibujadas)
+# Bucle en vivo
 # ----------------------------------------------------------------------------
 def pintar_panel():
     if es_reto:

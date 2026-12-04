@@ -1,5 +1,5 @@
 # Python 3.11 o 3.12 recomendado (compatibilidad de TensorFlow)
-ultralytics>=8.4.0        # incluye YOLO26 (yolo26n-pose.pt), el mismo del notebook de clase
+ultralytics>=8.4.0        # incluye YOLO26 (yolo26n-pose.pt)
 opencv-python>=4.8
 streamlit>=1.40
 tensorflow>=2.16          # MLP en Keras (formato .keras)

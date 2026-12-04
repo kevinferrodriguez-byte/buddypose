@@ -1,10 +1,7 @@
 """
 Piezas visuales de la app BuddyPose: CSS, pictogramas SVG de cada señal de buceo
-y componentes HTML. Identidad: azules del mar + rojo institucional UAO,
-tipografía redondeada y amigable (Fredoka para títulos, Nunito para el texto).
+y componentes HTML.
 
-Nota: no se usan títulos de markdown (#, <h1>) dentro de st.markdown porque
-Streamlit les agrega elementos internos que rompen el diseño.
 """
 from __future__ import annotations
 

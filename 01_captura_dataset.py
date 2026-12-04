@@ -1,11 +1,5 @@
 """
-PASO 1 · Captura del dataset propio de keypoints (señales de buceo).
-
-Abre la cámara, corre YOLO Pose en vivo y guarda los 17 keypoints de la persona
-principal (más una miniatura con el esqueleto) cada vez que graban una "toma".
-
-Uso (desde la carpeta del proyecto):
-    python 01_captura_dataset.py --persona angie --sesion 1 --condicion "dia_sala" --distancia 2.0
+Captura del dataset propio de keypoints (señales de buceo).
 
 Teclas dentro de la ventana:
     0-6      elegir la clase a grabar (0 sin señal, 1 ok, 2 auxilio, 3 sin aire, 4 poco aire, 5 frío, 6 por allá)

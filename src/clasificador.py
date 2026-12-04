@@ -1,6 +1,6 @@
 """
 Clasificadores de señales de buceo (MLP entrenada o reglas) y la lógica temporal que
-convierte predicciones por cuadro en señales confirmadas (cada una dispara su comando).
+convierte predicciones por cuadro en señales confirmadas.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class ClasificadorMLP:
     nombre = "MLP (Keras)"
 
     def __init__(self, carpeta: Path = MODELS):
-        import tensorflow as tf  # import tardío: TensorFlow tarda en cargar
+        import tensorflow as tf  
         self.modelo = tf.keras.models.load_model(carpeta / "mlp_pose.keras")
         esc = json.loads((carpeta / "escalador.json").read_text(encoding="utf-8"))
         self.media = np.array(esc["media"], dtype=np.float32)

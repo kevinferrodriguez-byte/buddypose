@@ -1,7 +1,7 @@
 """
 Ingeniería de características a partir de los 17 keypoints de YOLO Pose.
 
-Decisiones (explicarlas en la sustentación):
+Decisiones de diseño:
 1. Solo se usa el TREN SUPERIOR (keypoints 0-10: cara, hombros, codos, muñecas).
    En una sala la cámara del portátil casi nunca ve caderas ni piernas, y las
    señales de buceo elegidas se hacen con los brazos.
