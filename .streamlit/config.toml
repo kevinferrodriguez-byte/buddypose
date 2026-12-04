@@ -7,7 +7,7 @@ textColor = "#062A43"
 font = "sans serif"
 
 [server]
-headless = false
+headless = true
 runOnSave = false
 
 [browser]

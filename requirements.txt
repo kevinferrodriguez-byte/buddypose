@@ -1,3 +1,5 @@
+# PyTorch solo CPU (Streamlit Cloud no tiene GPU; evita bajar varios GB de CUDA)
+--extra-index-url https://download.pytorch.org/whl/cpu
 # Python 3.11 o 3.12 recomendado (compatibilidad de TensorFlow)
 ultralytics>=8.4.0        # incluye YOLO26 (yolo26n-pose.pt)
 opencv-python>=4.8
