@@ -1,5 +1,6 @@
 __pycache__/
 .venv/
 *.pt
+!yolo26n-pose.pt
 data/sintetico/
 .ipynb_checkpoints/
