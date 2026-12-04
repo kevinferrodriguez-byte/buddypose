@@ -64,6 +64,11 @@ def tabla(df, **kw):
 
 @st.cache_resource(show_spinner="Cargando YOLO Pose...")
 def modelo_pose(nombre: str):
+    try:  # pocos hilos: el servidor gratis de Streamlit limita (throttle) las apps que gastan mucha CPU
+        import torch
+        torch.set_num_threads(2)
+    except Exception:  # noqa: BLE001
+        pass
     return cargar_modelo(nombre)
 
 
@@ -432,6 +437,9 @@ class ProcesadorBuddy(VideoProcessorBase):
     def __init__(self, yolo, clf, disparador, mar):
         self.yolo, self.clf, self.disparador, self.mar = yolo, clf, disparador, mar
         self.espejo, self.ver_esqueleto = True, True
+        self.cada = 2            # YOLO corre en 1 de cada `cada` cuadros (ahorra CPU); los demás reusan el resultado
+        self.imgsz = 320         # tamaño de entrada de YOLO: 320 es ~4 veces más liviano que 640
+        self._i, self._persona, self._probs = 0, None, None
         self.lock = threading.Lock()
         self.eventos: list[tuple[int, str | None]] = []
         self.estado = {"clase": None, "progreso": 0.0, "probs": None, "t_disparo": 0.0, "fps": 0.0}
@@ -441,12 +449,20 @@ class ProcesadorBuddy(VideoProcessorBase):
         img = frame.to_ndarray(format="bgr24")
         if self.espejo:
             img = cv2.flip(img, 1)
-        persona = detectar_persona_principal(self.yolo, img)
-        probs = self.clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
-        clase, _conf, progreso, disparo = self.disparador.actualizar(probs)
+        self._i += 1
+        disparo = None
+        if self._i % self.cada == 0 or self._i == 1:
+            persona = detectar_persona_principal(self.yolo, img, imgsz=self.imgsz)
+            probs = self.clf.probabilidades(persona.kxy, persona.kconf) if persona is not None else None
+            clase, _conf, progreso, disparo = self.disparador.actualizar(probs)
+            self._persona, self._probs = persona, probs
+            self._ultimo = (clase, progreso)
+        else:
+            persona, probs = self._persona, self._probs
+            clase, progreso = self._ultimo
         if persona is not None and self.ver_esqueleto:
             dibujar_esqueleto(img, persona)
-        compuesto = cv2.resize(self.mar.componer(img), (960, 660), interpolation=cv2.INTER_AREA)
+        compuesto = cv2.resize(self.mar.componer(img), (800, 550), interpolation=cv2.INTER_AREA)
 
         self._n += 1
         ahora = time.time()
@@ -488,7 +504,8 @@ else:
     opciones_webrtc = dict(
         key="buddypose-camara",
         mode=WebRtcMode.SENDRECV,
-        media_stream_constraints={"video": {"width": {"ideal": 1280}, "height": {"ideal": 720}}, "audio": False},
+        media_stream_constraints={"video": {"width": {"ideal": 640}, "height": {"ideal": 360},
+                                            "frameRate": {"ideal": 15, "max": 15}}, "audio": False},
         video_processor_factory=fabrica,
         async_processing=True,
         translations={"start": "▶️ Iniciar video", "stop": "⏹️ Detener", "select_device": "Elegir cámara"},
